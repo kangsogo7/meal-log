@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { flash } from "./components/ui";
 
-type State = { running: boolean; error: string };
+type State = { running: boolean; error: string; /** 시작한 시각 (기다린 시간 표시용) */ startedAt?: number };
 type Job = { task: () => Promise<void>; done: string; fail: (e: unknown) => string; tries: number };
 
 const jobs = new Map<string, State>();
@@ -21,7 +21,7 @@ const set = (key: string, s: State) => {
 };
 
 function start(key: string, job: Job) {
-  set(key, { running: true, error: "" });
+  set(key, { running: true, error: "", startedAt: jobs.get(key)?.running ? jobs.get(key)!.startedAt : Date.now() });
   let wentHidden = document.hidden;
   const onHide = () => {
     if (document.hidden) wentHidden = true;

@@ -375,6 +375,8 @@ export default function SearchForm({ onSave, initialQuery = "", onQueryChange, a
           onClose={() => setAiView(null)}
           onReAsk={reAsk}
           waiting={aiJob.running}
+          startedAt={aiJob.startedAt}
+          time={aiPick?.id === "ai" ? aiSaved?.time : undefined}
           error={aiError || undefined}
           actionLabel={actionLabel}
           onAction={() => { if (aiPick) { setAiView(null); onSave(toDraft(aiPick)); } }}
