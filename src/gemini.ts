@@ -85,6 +85,9 @@ export function formatTrace(t: TraceStep[]) {
 const noFastThinking = new Set<string>();
 /** 하루 요청 한도에 걸린 모델 → 다시 시도해 볼 시각 */
 const dayLimited = new Map<string, number>();
+/** 방금 붐빈다고(503 등) 거절한 모델 → 이 시각까지는 순서 맨 뒤로 (무료 키는 붐비면 먼저 잘림) */
+const busyUntil = new Map<string, number>();
+const BUSY_MS = 3 * 60 * 1000;
 
 // 3.7 Flash → 3.8, 3.5 Flash → 3.6으로 통합됨 (2026-10 구글 안내). 같은 모델로 다시 물어봐야 한도만 쓰므로 목록에서 뺌
 /** 없어진 모델 → 넘어간 모델 */
@@ -109,7 +112,11 @@ export function modelOrder(settings: Settings, prefer: string[] = []): string[] 
   const all = order.filter((m, i) => order.indexOf(m) === i);
   // 오늘 하루 한도를 다 쓴 모델은 건너뜀 (다 막혔으면 전부 다시 시도)
   const open = all.filter((m) => (dayLimited.get(m) ?? 0) < Date.now());
-  return open.length ? open : all;
+  const list = open.length ? open : all;
+  // 방금 붐볐던 모델은 뒤로 (빼지는 않음: 다른 모델이 다 안 되면 그래도 물어봄)
+  const now = Date.now();
+  const calm = list.filter((m) => (busyUntil.get(m) ?? 0) < now);
+  return [...calm, ...list.filter((m) => !calm.includes(m))];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -250,17 +257,20 @@ async function generateMeta<T>(settings: Settings, parts: Part[], schema: object
   outer: for (const [i, model] of models.entries()) {
     // 정해 둔 시간이 거의 다 됐으면 다른 모델은 그만 (검색 없이 묻기로 넘어가거나 오류로)
     if (i > 0 && deadline - Date.now() < 15_000) break;
-    const tries = i === 0 ? 2 : 1;
+    // 무료 키는 붐비면(429·5xx) 같은 모델을 다시 물어도 또 잘려서, 기다리지 않고 바로 다음 모델로
+    const tries = 1;
     for (let attempt = 0; attempt < tries; attempt++) {
       r = await call(model);
       if (r.status === 200) break outer;
       if (r.status === TIMEOUT) {
         busy = true;
+        busyUntil.set(model, Date.now() + BUSY_MS);
         continue outer; // 같은 모델을 또 기다리지 않고 다음 모델로
       }
       if (i > 0 && r.status === 404) continue outer; // 대신 쓰려던 모델이 없음
       if (r.status !== 429 && r.status < 500) break outer; // 키 오류 등은 다른 모델로 바꿔도 같음
       busy = true;
+      busyUntil.set(model, Date.now() + BUSY_MS);
       // 하루 한도 초과는 기다려도 안 풀리니 바로 다음 모델로, 1시간 동안 이 모델은 건너뜀
       if (r.status === 429 && /PerDay/i.test(r.text)) {
         dayLimited.set(model, Date.now() + 60 * 60 * 1000);
