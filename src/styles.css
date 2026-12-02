@@ -1698,3 +1698,6 @@ body:has(.content > .tp:first-child) { background: var(--home-bg); }
 .photo-save img { display: block; pointer-events: none; }
 .photo-save-btn { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); min-height: 44px; padding: 0 22px; border: none; border-radius: 999px; background: rgba(17, 17, 17, 0.85); color: #fff; font-size: var(--fs-main); }
 .home-date .day-share { color: var(--home-muted); margin-left: -6px; }
+
+/* 만드는 방법: 적은 만큼 높이가 맞춰지니 손잡이·스크롤 없음 */
+textarea.recipe-field { resize: none; overflow: hidden; }
