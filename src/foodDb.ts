@@ -65,16 +65,29 @@ function fillMissingMacros(list: Food[], sat: Map<Food, number>) {
       allSat.push(sf / fat);
     }
   }
+  // 종류별 값은 한 번만 계산 (음식마다 다시 정렬하면 폰에서 몇 초씩 걸림)
+  const memo = new Map<string, number>();
   const pick = (m: Map<string, number[]>, k: string, fallback: number) => {
-    const g = m.get(k);
-    return g && g.length >= 3 ? median(g) : fallback;
+    const id = `${m === fatShare ? "s" : "r"}|${k}`;
+    let v = memo.get(id);
+    if (v === undefined) {
+      const g = m.get(k);
+      v = g && g.length >= 3 ? median(g) : fallback;
+      memo.set(id, v);
+    }
+    return v;
   };
+  const ranges = new Map<string, [number, number]>();
   /** 같은 종류 음식의 지방 칼로리 비율 범위 (하위 20% ~ 상위 20%) */
   const shareRange = (k: string): [number, number] => {
-    const g = fatShare.get(k);
-    if (!g || g.length < 5) return [0.25, 0.65];
-    const s = [...g].sort((a, b) => a - b);
-    return [s[Math.floor(s.length * 0.2)], s[Math.floor(s.length * 0.8)]];
+    let r = ranges.get(k);
+    if (!r) {
+      const g = fatShare.get(k);
+      const s = g && g.length >= 5 ? [...g].sort((a, b) => a - b) : null;
+      r = s ? [s[Math.floor(s.length * 0.2)], s[Math.floor(s.length * 0.8)]] : [0.25, 0.65];
+      ranges.set(k, r);
+    }
+    return r;
   };
   const globalSat = allSat.length ? median(allSat) : 0.35;
   const globalShare = allShare.length ? median(allShare) : 0.45;
@@ -363,6 +376,18 @@ export interface SearchOptions {
   limit?: number;
 }
 
+/** 음식마다 검색에 쓰는 글자(이름|종류|업체)와 업체 이름을 한 번만 만들어 둠 (글자를 칠 때마다 7만 개를 다시 만들지 않게) */
+const hayCache = new WeakMap<Food, [string, string]>();
+function hayOf(f: Food): [string, string] {
+  let h = hayCache.get(f);
+  if (!h) {
+    const fb = norm(f.brand);
+    h = [f.norm + "|" + norm(f.group) + "|" + fb, fb];
+    hayCache.set(f, h);
+  }
+  return h;
+}
+
 export function searchFoods(list: Food[], query: string, opts: SearchOptions = {}): Food[] {
   const { size, text } = parseSize(query);
   query = text;
@@ -374,9 +399,8 @@ export function searchFoods(list: Food[], query: string, opts: SearchOptions = {
   const scored: { f: Food; s: number }[] = [];
 
   for (const f of list) {
-    const fb = norm(f.brand);
+    const [hay, fb] = hayOf(f);
     if (brand && !(fb && (fb.includes(brand) || brand.includes(fb)))) continue;
-    const hay = f.norm + "|" + norm(f.group) + "|" + fb;
     let hit = 0;
     let coreHit = false;
     for (const t of tokens) {

@@ -60,6 +60,9 @@ export default function SearchForm({ onSave, initialQuery = "", onQueryChange, a
   useEffect(() => {
     let on = true;
     import("../publicFoods").then((m) => m.loadPublicFoods()).then((l) => on && setPub(l)).catch(() => {});
+    // 식약처·제품 DB는 화면을 열 때 미리 받아 둠 (첫 글자를 칠 때 기다리지 않게)
+    loadFoodDb().catch(() => {});
+    loadAllProducts().catch(() => {});
     return () => { on = false; };
   }, []);
   const [scanning, setScanning] = useState(false);
@@ -115,12 +118,14 @@ export default function SearchForm({ onSave, initialQuery = "", onQueryChange, a
       setResults([]);
       setSavedHits([]);
       setSharedHits([]);
+      setBusy((b) => (b === "db" ? "" : b));
       return;
     }
     let cancelled = false;
+    // 찾는 동안 "검색 결과가 없어요"가 먼저 뜨지 않게 바로 찾는 중으로
+    setBusy((b) => b || "db");
     const t = setTimeout(async () => {
       try {
-        setBusy((b) => b || "db");
         const base = await loadFoodDb();
         // 식약처 제품 + Open Food Facts(한국 판매 제품)
         const prods = await loadAllProducts();
