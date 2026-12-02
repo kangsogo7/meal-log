@@ -5,6 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, folderEmoji, sumNutrients, type MealSet, type Nutrients, type SavedFood } from "../db";
 import { flash, FoodList, FoodRow, FullScreen, itemParts, Tabs, Btn } from "../components/ui";
 import FoodView, { FoodActions } from "../components/FoodView";
+import { RecipeField } from "../components/RecipeField";
 import { portionItems, portionNutrients, storedPortion, type Portion } from "../portion";
 import { shareFood, type SharedFood } from "../foodShare";
 import { savedDraft, servingLine, SetEditScreen } from "./FavoritesTab";
@@ -27,6 +28,13 @@ export default function QuickAdd({ onRecord, recordLabel }: { onRecord: (drafts:
   const sets = useLiveQuery(() => db.sets.orderBy("updatedAt").reverse().toArray(), [], []);
   const [src, setSrc] = useState<Source>({ kind: "fav" });
   const [amountOf, setAmountOf] = useState<{ food: SavedFood; portion: Portion } | null>(null);
+  /** 음식 상세에서 고친 만드는 방법을 자주 먹는 것에 저장 (상세를 닫거나 기록·수정으로 넘어갈 때) */
+  const keepMemo = (a: { food: SavedFood } | null) => {
+    if (!a || a.food.kind !== "home") return;
+    const memo = a.food.memo?.trim() || undefined;
+    db.saved.get(a.food.key).then((s) => { if (s && (s.memo ?? undefined) !== memo) return db.saved.update(a.food.key, { memo }); }).catch(() => {});
+  };
+  const closeDetail = () => { keepMemo(amountOf); setAmountOf(null); };
   const [manage, setManage] = useState<"" | "sets">("");
   const [editFood, setEditFood] = useState<SavedFood | null>(null);
   const [composeSet, setComposeSet] = useState<number | null>(null);
@@ -109,9 +117,9 @@ export default function QuickAdd({ onRecord, recordLabel }: { onRecord: (drafts:
       {amountOf && (
         <FullScreen
           title={amountOf.food.title}
-          onClose={() => setAmountOf(null)}
+          onClose={closeDetail}
           action={<FavStar getDraft={() => ({ kind: amountOf.food.kind, title: amountOf.food.title, place: amountOf.food.place, items: amountOf.food.items })} />}
-          footer={<Btn kind="primary" className="block big" onClick={() => { onRecord([savedDraft(amountOf.food, amountOf.portion)]); setAmountOf(null); }}>{recordLabel}</Btn>}
+          footer={<Btn kind="primary" className="block big" onClick={() => { onRecord([savedDraft(amountOf.food, amountOf.portion)]); closeDetail(); }}>{recordLabel}</Btn>}
         >
           <FoodView
             n={portionNutrients(amountOf.portion)}
@@ -123,11 +131,15 @@ export default function QuickAdd({ onRecord, recordLabel }: { onRecord: (drafts:
             } : undefined}
             actions={
               <FoodActions
-                onEdit={() => { setEditFood(amountOf.food); setAmountOf(null); }}
+                onEdit={() => { keepMemo(amountOf); setEditFood(amountOf.food); setAmountOf(null); }}
                 onShare={() => shareOut({ kind: amountOf.food.kind, title: amountOf.food.title, place: amountOf.food.place, items: portionItems(amountOf.food, amountOf.portion), k: amountOf.portion.k })}
               />
             }
-          />
+          >
+            {amountOf.food.kind === "home" && (
+              <RecipeField value={amountOf.food.memo ?? ""} onChange={(memo) => setAmountOf({ ...amountOf, food: { ...amountOf.food, memo } })} />
+            )}
+          </FoodView>
         </FullScreen>
       )}
       {openSet && (
