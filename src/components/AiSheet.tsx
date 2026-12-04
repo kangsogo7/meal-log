@@ -71,5 +71,5 @@ function Elapsed({ since }: { since: number }) {
     return () => clearInterval(t);
   }, []);
   const trace = formatTrace(getLastTrace());
-  return <p className="muted small">{Math.round((Date.now() - since) / 1000)}초째{trace ? ` · 앞서 ${trace.replace(/^[d.]+초 · /, "")}` : ""}</p>;
+  return <p className="muted small">{Math.round((Date.now() - since) / 1000)}초째{trace ? ` · 앞서 ${trace.replace(/^[\d.]+초 · /, "")}` : ""}</p>;
 }
