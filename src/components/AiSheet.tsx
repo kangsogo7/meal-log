@@ -55,7 +55,7 @@ export default function AiSheet({ view, prompt, onPrompt, onSend, onClose, onReA
           {startedAt && <Elapsed since={startedAt} />}
         </div>
       ) : error || !children ? (
-        <p className="error">{error || "답을 받지 못했어요."}</p>
+        <div className="form"><p className="error">{error || "답을 받지 못했어요."}</p>{error && formatTrace(getLastTrace()) && <p className="muted small">{formatTrace(getLastTrace())}</p>}</div>
       ) : (
         <div className="form">{children}{time && <p className="muted small">{time}</p>}</div>
       )}
