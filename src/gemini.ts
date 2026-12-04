@@ -70,14 +70,26 @@ export function recordUsage(kind: AiKind, model: string, think: string, data: { 
 }
 
 /** 마지막 요청이 어느 모델에 몇 번, 얼마나 걸렸는지 (느릴 때 원인 확인용) */
-export interface TraceStep { model: string; status: number; ms: number; search: boolean; server?: boolean }
+export interface TraceStep { model: string; status: number; ms: number; search: boolean; server?: boolean; quota?: string }
+/** 429에 붙어 오는 한도 이름 → 짧은 표시 (하루/분당, 검색 한도면 검색) */
+function quotaOf(body: string): string {
+  let id = "";
+  try {
+    const d = JSON.parse(body)?.error?.details ?? [];
+    for (const x of d) for (const v of x?.violations ?? []) id ||= `${v.quotaId ?? ""} ${v.quotaMetric ?? ""}`;
+  } catch {}
+  if (!id) id = body.slice(0, 300);
+  const per = /PerDay/i.test(id) ? "하루" : /PerMinute/i.test(id) ? "분당" : "";
+  const what = /search|grounding/i.test(id) ? "검색" : /token/i.test(id) ? "토큰" : "";
+  return [what, per].filter(Boolean).join(" ") || "?";
+}
 let lastTrace: TraceStep[] = [];
 export const getLastTrace = () => lastTrace;
 /** "4.2초 · gemini-3.8-flash" / 재시도가 있었으면 단계별로 */
 export function formatTrace(t: TraceStep[]) {
   if (!t.length) return "";
   const total = t.reduce((a, s) => a + s.ms, 0);
-  const steps = t.map((s) => `${s.model.replace("gemini-", "")}${s.search ? "(검색)" : ""} ${s.status === 200 ? "" : s.status === 598 ? "시간초과 " : s.status + " "}${(s.ms / 1000).toFixed(1)}초`).join(" → ");
+  const steps = t.map((s) => `${s.model.replace("gemini-", "")}${s.search ? "(검색)" : ""} ${s.status === 200 ? "" : s.status === 598 ? "시간초과 " : s.status + (s.quota ? `(${s.quota})` : "") + " "}${(s.ms / 1000).toFixed(1)}초`).join(" → ");
   return `${(total / 1000).toFixed(1)}초 · ${steps}`;
 }
 
@@ -107,15 +119,17 @@ export const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.
 
 
 /** 물어볼 모델 순서. prefer: 간단한 작업은 설정한 모델 대신 가벼운 모델부터 (그 모델이 안 되면 나머지 모델로) */
-export function modelOrder(settings: Settings, prefer: string[] = []): string[] {
+export function modelOrder(settings: Settings, prefer: string[] = [], search = false): string[] {
+  // 검색 요청과 그냥 요청은 한도가 따로라서 막힌 기록도 따로 봄
+  const key = (m: string) => (search ? `${m}|s` : m);
   const order = [...prefer, RENAMED[settings.geminiModel] ?? settings.geminiModel, ...GEMINI_MODELS];
   const all = order.filter((m, i) => order.indexOf(m) === i);
   // 오늘 하루 한도를 다 쓴 모델은 건너뜀 (다 막혔으면 전부 다시 시도)
-  const open = all.filter((m) => (dayLimited.get(m) ?? 0) < Date.now());
+  const open = all.filter((m) => (dayLimited.get(key(m)) ?? 0) < Date.now());
   const list = open.length ? open : all;
   // 방금 붐볐던 모델은 뒤로 (빼지는 않음: 다른 모델이 다 안 되면 그래도 물어봄)
   const now = Date.now();
-  const calm = list.filter((m) => (busyUntil.get(m) ?? 0) < now);
+  const calm = list.filter((m) => (busyUntil.get(key(m)) ?? 0) < now);
   return [...calm, ...list.filter((m) => !calm.includes(m))];
 }
 
@@ -196,7 +210,8 @@ async function generateMeta<T>(settings: Settings, parts: Part[], schema: object
   const trace: TraceStep[] = [];
   lastTrace = trace;
   const first = RENAMED[settings.geminiModel] ?? settings.geminiModel;
-  const models = modelOrder(settings, opts.prefer);
+  const models = modelOrder(settings, opts.prefer, !!opts.search);
+  const mkey = (m: string) => (opts.search ? `${m}|s` : m);
   let sentThink: string = thinkingLevel;
   let thinkErr = "";
   const call = async (model: string) => {
@@ -228,7 +243,7 @@ async function generateMeta<T>(settings: Settings, parts: Part[], schema: object
           opts.signal?.removeEventListener("abort", stop);
         }
       }
-      trace.push({ model, status: out.status, ms: Math.round(performance.now() - t0), search: !!opts.search, server: viaServer });
+      trace.push({ model, status: out.status, ms: Math.round(performance.now() - t0), search: !!opts.search, server: viaServer, ...(out.status === 429 ? { quota: quotaOf(out.text) } : {}) });
       return out;
     };
     opts.signal?.throwIfAborted();
@@ -264,16 +279,16 @@ async function generateMeta<T>(settings: Settings, parts: Part[], schema: object
       if (r.status === 200) break outer;
       if (r.status === TIMEOUT) {
         busy = true;
-        busyUntil.set(model, Date.now() + BUSY_MS);
+        busyUntil.set(mkey(model), Date.now() + BUSY_MS);
         continue outer; // 같은 모델을 또 기다리지 않고 다음 모델로
       }
       if (i > 0 && r.status === 404) continue outer; // 대신 쓰려던 모델이 없음
       if (r.status !== 429 && r.status < 500) break outer; // 키 오류 등은 다른 모델로 바꿔도 같음
       busy = true;
-      busyUntil.set(model, Date.now() + BUSY_MS);
+      busyUntil.set(mkey(model), Date.now() + BUSY_MS);
       // 하루 한도 초과는 기다려도 안 풀리니 바로 다음 모델로, 1시간 동안 이 모델은 건너뜀
       if (r.status === 429 && /PerDay/i.test(r.text)) {
-        dayLimited.set(model, Date.now() + 60 * 60 * 1000);
+        dayLimited.set(mkey(model), Date.now() + 60 * 60 * 1000);
         continue outer;
       }
       if (attempt + 1 < tries) await sleep(1500 * (attempt + 1));
@@ -313,9 +328,11 @@ async function generateMeta<T>(settings: Settings, parts: Part[], schema: object
   }
 }
 
+let noSearchUntil = 0;
 /** 구글 검색으로 최신 공식 정보를 찾아서 답하게. 검색을 못 쓰거나 형식이 깨지면 검색 없이 */
 async function searchJson<T>(settings: Settings, parts: Part[], schema: object, ok: (r: T) => boolean, kind: AiKind, signal?: AbortSignal): Promise<{ value: T; sources: WebSource[] }> {
   // 검색해서 묻기는 최대 1분 반, 안 되면 검색 없이 최대 1분 (전체 2분 반 안에 답이나 오류)
+  if (Date.now() < noSearchUntil) return await generateMeta<T>(settings, parts, schema, { kind, signal, deadline: Date.now() + CALL_MS });
   try {
     const res = await generateMeta<T>(settings, parts, schema, { search: true, kind, signal, deadline: Date.now() + CALL_MS * 1.5 });
     if (!res.value || !ok(res.value)) throw new GeminiError("형식 오류");
@@ -324,6 +341,8 @@ async function searchJson<T>(settings: Settings, parts: Part[], schema: object, 
     if (signal?.aborted) throw e;
     // 검색으로 묻던 시간도 결과 아래 시간 줄에 같이 보이게
     const first = lastTrace;
+    // 검색으로 물은 게 전부 한도(429)에 걸렸으면 한동안은 검색 없이 바로 물음 (기다리며 한도만 쓰지 않게)
+    if (first.length && first.every((t) => t.status === 429)) noSearchUntil = Date.now() + 60 * 60 * 1000;
     try {
       return await generateMeta<T>(settings, parts, schema, { kind, signal, deadline: Date.now() + CALL_MS });
     } finally {
