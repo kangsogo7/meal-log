@@ -3,6 +3,7 @@
 // 물 +1잔은 앱을 열지 않고 위젯 안에서 더하고, 앱이 열리면 기록에 반영(pending)됨.
 import AppIntents
 import SwiftUI
+import UserNotifications
 import WidgetKit
 
 let appGroup = "group.com.kangsogo7.mealmanager"
@@ -78,8 +79,33 @@ struct AddWaterIntent: AppIntent {
     static var title: LocalizedStringResource = "물 한 잔 기록"
     func perform() async throws -> some IntentResult {
         Store.addWater()
+        if let s = Store.load() { await refreshWaterAlerts(s) }
         return .result()
     }
+}
+
+/** 위젯으로 물을 더하면 오늘 남은 물 알림의 "오늘 ○ / ○ml" 숫자를 새 양으로 바꿈 (다 마셨으면 오늘 물 알림은 지움).
+    앱이 미리 예약해 둔 알림(src/notify.ts)과 제목·문구가 같아야 함 */
+func refreshWaterAlerts(_ s: WState) async {
+    let center = UNUserNotificationCenter.current()
+    let reqs = await center.pendingNotificationRequests()
+    let cal = Calendar.current
+    let f = NumberFormatter()
+    f.numberStyle = .decimal
+    f.locale = Locale(identifier: "ko_KR")
+    let n = { (v: Double) in f.string(from: NSNumber(value: v.rounded())) ?? String(Int(v)) }
+    var drop: [String] = []
+    for r in reqs where r.content.title == "물 마실 시간이에요" {
+        let when = (r.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate()
+            ?? (r.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate()
+        guard let when, cal.isDateInToday(when) else { continue }
+        if s.water.ml >= s.water.goalMl { drop.append(r.identifier); continue }
+        guard let c = r.content.mutableCopy() as? UNMutableNotificationContent else { continue }
+        c.body = "오늘 (n(s.water.ml)) / (n(s.water.goalMl))ml 마셨어요"
+        // 같은 번호로 다시 넣으면 원래 알림이 바뀜
+        try? await center.add(UNNotificationRequest(identifier: r.identifier, content: c, trigger: r.trigger))
+    }
+    if !drop.isEmpty { center.removePendingNotificationRequests(withIdentifiers: drop) }
 }
 
 // ---------- 타임라인: 지금 상태 한 장, 자정에 다시 (날짜가 바뀌면 0부터) ----------
