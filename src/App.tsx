@@ -41,8 +41,8 @@ function useReminderSync() {
   }, [today], "");
   useEffect(() => {
     if (!sig) return;
-    const t = setTimeout(() => rescheduleReminders(), 800);
-    return () => clearTimeout(t);
+    // 바로 다시 예약 (물을 체크하고 곧바로 앱을 닫아도 예전 양이 적힌 알림이 남지 않게)
+    rescheduleReminders();
   }, [sig]);
 }
 

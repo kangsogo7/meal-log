@@ -117,6 +117,8 @@ export function initReminders() {
   if (!canNotify()) return;
   rescheduleReminders();
   App.addListener("resume", () => rescheduleReminders());
+  // 앱을 내릴 때도 한 번 더 (방금 바꾼 기록이 알림 내용에 확실히 들어가게)
+  App.addListener("pause", () => rescheduleReminders());
   LocalNotifications.addListener("localNotificationActionPerformed", (a) => {
     if (!isOurs(a.notification.id)) return;
     checksRequested = true;
