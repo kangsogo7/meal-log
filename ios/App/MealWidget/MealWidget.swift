@@ -101,7 +101,7 @@ func refreshWaterAlerts(_ s: WState) async {
         guard let when, cal.isDateInToday(when) else { continue }
         if s.water.ml >= s.water.goalMl { drop.append(r.identifier); continue }
         guard let c = r.content.mutableCopy() as? UNMutableNotificationContent else { continue }
-        c.body = "오늘 (n(s.water.ml)) / (n(s.water.goalMl))ml 마셨어요"
+        c.body = "오늘 \(n(s.water.ml)) / \(n(s.water.goalMl))ml 마셨어요"
         // 같은 번호로 다시 넣으면 원래 알림이 바뀜
         try? await center.add(UNNotificationRequest(identifier: r.identifier, content: c, trigger: r.trigger))
     }
